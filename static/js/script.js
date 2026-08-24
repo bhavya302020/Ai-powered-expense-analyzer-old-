@@ -4,6 +4,7 @@ class FinanceApp {
         this.currentPage = 'gmail-extract';
         this.transactionsData = [];
         this.chartsInitialized = false;
+        this.authState = { configured: false, authenticated: false, email: null };
         this.init();
     }
 
@@ -12,13 +13,94 @@ class FinanceApp {
         this.setupEventListeners();
         this.setupCharts();
         this.setDefaultDates();
-        
+        this.reportAuthRedirectErrors();
+        this.checkAuthStatus();
+
         // Initialize Lucide icons
         setTimeout(() => {
             if (window.lucide) {
                 lucide.createIcons();
             }
         }, 100);
+    }
+
+    reportAuthRedirectErrors() {
+        // The OAuth callback redirects back with ?auth_error=... on failure
+        const authError = new URLSearchParams(window.location.search).get('auth_error');
+        if (!authError) return;
+
+        const messages = {
+            state_mismatch: 'Sign-in failed: security check did not match. Please try again.',
+            access_denied: 'Sign-in was cancelled or denied.',
+            token_exchange_failed: 'Sign-in failed while exchanging the token. Check the server logs.',
+            verifier_missing: 'Sign-in session expired before Google redirected back. Please sign in again.'
+        };
+        this.showNotification(messages[authError] || `Sign-in failed: ${authError}`, 'error');
+
+        // Clean the query string so a refresh doesn't repeat the notification
+        window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    async checkAuthStatus() {
+        try {
+            const response = await fetch(`${this.apiBaseUrl}/auth/status`);
+            this.authState = await response.json();
+        } catch (error) {
+            this.authState = { configured: false, authenticated: false, email: null };
+        }
+        this.renderAuthBlock();
+    }
+
+    renderAuthBlock() {
+        const block = document.getElementById('googleAuthBlock');
+        const extractBtn = document.getElementById('extractBtn');
+        if (!block) return;
+
+        const { configured, authenticated, email } = this.authState;
+
+        if (!configured) {
+            block.innerHTML = `
+                <div class="auth-setup-required">
+                    <i data-lucide="alert-triangle"></i>
+                    <div class="auth-setup-text">
+                        <strong>Google sign-in not set up yet</strong>
+                        <span>Add <code>client_secret.json</code> to the project root and restart.</span>
+                    </div>
+                    <button type="button" class="btn-secondary" onclick="showGoogleSetupHelp()">
+                        Show setup steps
+                    </button>
+                </div>`;
+        } else if (!authenticated) {
+            block.innerHTML = `
+                <a class="google-signin-btn" href="/auth/google/login">
+                    <svg class="google-icon" viewBox="0 0 18 18" aria-hidden="true">
+                        <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.62z"/>
+                        <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.91-2.26c-.81.54-1.84.86-3.05.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.34A9 9 0 0 0 9 18z"/>
+                        <path fill="#FBBC05" d="M3.97 10.71a5.41 5.41 0 0 1 0-3.42V4.96H.96a9 9 0 0 0 0 8.08l3.01-2.33z"/>
+                        <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.46 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.96l3.01 2.33C4.68 5.17 6.66 3.58 9 3.58z"/>
+                    </svg>
+                    <span>Sign in with Google</span>
+                </a>
+                <div class="help-text auth-help">
+                    <i data-lucide="info"></i>
+                    <span>Read-only access to find your SBI statement emails. <a href="#" onclick="showGoogleSetupHelp(); return false;">Setup details</a></span>
+                </div>`;
+        } else {
+            block.innerHTML = `
+                <div class="auth-signed-in">
+                    <i data-lucide="check-circle"></i>
+                    <div class="auth-signed-in-text">
+                        <strong>Signed in</strong>
+                        <span>${email || 'Google account connected'}</span>
+                    </div>
+                    <button type="button" class="btn-secondary" onclick="signOutGoogle()">Sign out</button>
+                </div>`;
+        }
+
+        // Extraction needs a live Google session
+        if (extractBtn) extractBtn.disabled = !authenticated;
+
+        if (window.lucide) lucide.createIcons();
     }
 
     setupNavigation() {
@@ -136,26 +218,28 @@ class FinanceApp {
 
     async handleGmailExtraction() {
         try {
-            // Get form data
+            if (!this.authState.authenticated) {
+                throw new Error('Please sign in with Google first');
+            }
+
+            // Gmail account comes from the OAuth session, not the form
             const formData = {
-                email: document.getElementById('gmailEmail').value,
-                password: document.getElementById('gmailPassword').value,
                 from_date: document.getElementById('fromDate').value,
                 to_date: document.getElementById('toDate').value,
                 pdf_password: document.getElementById('pdfPassword').value
             };
 
             // Validate form data
-            const requiredFields = ['email', 'password', 'from_date', 'to_date', 'pdf_password'];
+            const requiredFields = ['from_date', 'to_date', 'pdf_password'];
             const missingFields = requiredFields.filter(field => !formData[field]);
-            
+
             if (missingFields.length > 0) {
                 throw new Error(`Please fill in all required fields: ${missingFields.join(', ')}`);
             }
 
             // Hide form and show progress
             this.showProgressCard();
-            
+
             // Start extraction
             const response = await fetch(`${this.apiBaseUrl}/gmail-extract`, {
                 method: 'POST',
@@ -164,16 +248,21 @@ class FinanceApp {
                 },
                 body: JSON.stringify(formData)
             });
-            
+
             const result = await response.json();
-            
+
             if (response.ok) {
                 this.showNotification('Gmail extraction started!', 'success');
                 this.startProgressPolling();
+            } else if (response.status === 401) {
+                // Token expired or revoked - refresh the auth block so the
+                // sign-in button comes back
+                await this.checkAuthStatus();
+                throw new Error('Your Google session expired. Please sign in again.');
             } else {
                 throw new Error(result.error || 'Failed to start Gmail extraction');
             }
-            
+
         } catch (error) {
             this.showNotification(`Error: ${error.message}`, 'error');
             this.hideProgressCard();
@@ -707,12 +796,23 @@ class FinanceApp {
 }
 
 // Global functions
-function showAppPasswordHelp() {
+function showGoogleSetupHelp() {
     document.getElementById('helpModal').classList.add('show');
 }
 
 function closeHelpModal() {
     document.getElementById('helpModal').classList.remove('show');
+}
+
+async function signOutGoogle() {
+    try {
+        const response = await fetch('/api/auth/logout', { method: 'POST' });
+        if (!response.ok) throw new Error('Sign out failed');
+        await window.financeApp.checkAuthStatus();
+        window.financeApp.showNotification('Signed out of Google', 'success');
+    } catch (error) {
+        window.financeApp.showNotification(`Error: ${error.message}`, 'error');
+    }
 }
 
 function openUploadModal() {
@@ -733,7 +833,7 @@ function viewTransactions() {
 
 // Initialize app
 document.addEventListener('DOMContentLoaded', () => {
-    new FinanceApp();
+    window.financeApp = new FinanceApp();
 });
 
 // Close modal when clicking outside

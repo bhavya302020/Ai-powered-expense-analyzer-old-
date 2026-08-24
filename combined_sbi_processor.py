@@ -1,17 +1,18 @@
 # Combined SBI Statement Processor - JSON Output Version
 
-# Requirements: pip install PyPDF2 pdfplumber pandas matplotlib seaborn
+# Requirements: pip install -r requirements.txt
 
 import imaplib
 import email
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 import getpass
+import base64
 import os
 import sys
 from PyPDF2 import PdfReader, PdfWriter
 import io
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import pdfplumber
 import pandas as pd
@@ -20,6 +21,14 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 import glob
 import json
+from googleapiclient.discovery import build
+
+# This module's progress output contains emoji. On Windows stdout defaults to
+# cp1252 and print() raises UnicodeEncodeError, so force UTF-8 here too for
+# when the module is run directly rather than through app.py.
+for _stream in (sys.stdout, sys.stderr):
+    if _stream is not None and hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(encoding='utf-8', errors='replace')
 
 class CombinedSBIProcessor:
     def __init__(self):
@@ -117,26 +126,27 @@ class CombinedSBIProcessor:
             print("4. Check your email address and password")
             return None
 
-    def connect_to_mailbox_with_credentials(self, email_address, password):
-        """Connect to Gmail using IMAP with provided credentials (for web UI)"""
-        IMAP_SERVER = 'imap.gmail.com'
+    def gmail_service_from_credentials(self, creds):
+        """Build a Gmail API client from OAuth credentials (for web UI)"""
         try:
-            print("\n⌛ Connecting to IMAP server...")
-            mail = imaplib.IMAP4_SSL(IMAP_SERVER)
-            print("🔐 Attempting login...")
-            mail.login(email_address, password)
-            print("✅ Login successful!")
-            return mail
-        except imaplib.IMAP4.error as e:
-            print(f"❌ Login failed: {e}")
-            print("\nTroubleshooting tips:")
-            print("1. If you have 2-Factor Authentication enabled, use an App Password")
-            print("2. If you don't have 2FA, you may need to enable 'Less secure app access'")
-            print("3. Make sure IMAP is enabled in Gmail settings")
-            print("4. Check your email address and password")
-            return None
+            print("\n⌛ Building Gmail API client...")
+            service = build('gmail', 'v1', credentials=creds, cache_discovery=False)
+            print("✅ Gmail API client ready!")
+            return service
         except Exception as e:
-            print(f"❌ Connection error: {e}")
+            print(f"❌ Failed to build Gmail service: {e}")
+            return None
+
+    def get_authenticated_email(self, service):
+        """Get the signed-in user's email address via the Gmail profile endpoint.
+
+        Uses users().getProfile() so we don't need an extra userinfo.email scope.
+        """
+        try:
+            profile = service.users().getProfile(userId='me').execute()
+            return profile.get('emailAddress')
+        except Exception as e:
+            print(f"⚠️ Could not read Gmail profile: {e}")
             return None
 
     def get_date_range(self):
@@ -212,10 +222,19 @@ class CombinedSBIProcessor:
         try:
             print(f"\n🔍 Searching for emails from {from_date.strftime('%d/%m/%Y')} to {to_date.strftime('%d/%m/%Y')}...")
             
-            # Search for emails from specific sender with specific subject
-            status, messages = mail.search(None,
-                '(FROM "bhavyadivya.gupta156@gmail.com" '
-                'SUBJECT "Fwd: E-account statement for your SBI account(s).")')
+            # Search for standard SBI statement emails (direct or forwarded)
+            print("🔍 Trying to search for official SBI statement emails...")
+            status, messages = mail.search(None, '(SUBJECT "E-account statement for your SBI account(s).")')
+            
+            # Fallback 1: Look for any "SBI statement" subject if none found
+            if status != 'OK' or not messages[0].split():
+                print("⚠️ No exact matches found. Trying broader search for 'SBI statement'...")
+                status, messages = mail.search(None, '(SUBJECT "SBI statement")')
+                
+            # Fallback 2: Look for any "SBI account statement" subject if still none found
+            if status != 'OK' or not messages[0].split():
+                print("⚠️ Still no matches. Trying search for 'SBI account statement'...")
+                status, messages = mail.search(None, '(SUBJECT "SBI account statement")')
 
             if status != 'OK':
                 print("No matching emails found")
@@ -261,6 +280,105 @@ class CombinedSBIProcessor:
         except Exception as e:
             print(f"❌ Error searching emails: {e}")
             return []
+
+    def find_target_emails_gmail_api(self, service, from_date, to_date):
+        """Find all target emails in the date range using the Gmail API.
+
+        Returns the same (msg, email_date, email_id) tuple shape as
+        find_target_emails() so all downstream processing is identical.
+        """
+        try:
+            print(f"\n🔍 Searching for emails from {from_date.strftime('%d/%m/%Y')} to {to_date.strftime('%d/%m/%Y')}...")
+
+            # Gmail treats before: as exclusive, so push it out one day to
+            # include the whole of to_date.
+            after_str = from_date.strftime('%Y/%m/%d')
+            before_str = (to_date + timedelta(days=1)).strftime('%Y/%m/%d')
+            date_filter = f'after:{after_str} before:{before_str}'
+
+            # Same three-tier subject fallback as the IMAP path
+            search_attempts = [
+                ('official SBI statement emails',
+                 'subject:"E-account statement for your SBI account(s)."'),
+                ("broader search for 'SBI statement'",
+                 'subject:"SBI statement"'),
+                ("search for 'SBI account statement'",
+                 'subject:"SBI account statement"'),
+            ]
+
+            message_ids = []
+            for label, subject_query in search_attempts:
+                print(f"🔍 Trying {label}...")
+                query = f'{subject_query} {date_filter}'
+                message_ids = self._list_message_ids(service, query)
+                if message_ids:
+                    break
+                print("⚠️ No matches found.")
+
+            if not message_ids:
+                print("No matching emails found")
+                return []
+
+            print(f"📧 Found {len(message_ids)} total matching email(s)")
+            print("📅 Filtering by date range...")
+
+            filtered_emails = []
+            for message_id in message_ids:
+                try:
+                    raw_msg = service.users().messages().get(
+                        userId='me', id=message_id, format='raw'
+                    ).execute()
+
+                    # Gmail returns the full RFC822 message, base64url encoded -
+                    # decoding gives us exactly what IMAP FETCH RFC822 returned.
+                    msg = email.message_from_bytes(
+                        base64.urlsafe_b64decode(raw_msg['raw'].encode('ASCII'))
+                    )
+
+                    # Extract email date
+                    if 'Date' in msg:
+                        email_date = parsedate_to_datetime(msg['Date'])
+                        email_date_only = email_date.date()
+
+                        # Check if email is within date range
+                        if from_date <= email_date_only <= to_date:
+                            filtered_emails.append((msg, email_date, message_id))
+                            print(f"  ✅ {email_date.strftime('%d/%m/%Y %H:%M')} - Email included")
+                        else:
+                            print(f"  ⏭️ {email_date.strftime('%d/%m/%Y %H:%M')} - Outside date range")
+                    else:
+                        print(f"  ⚠️ Email {message_id} - No date found, skipping")
+
+                except Exception as e:
+                    print(f"  ❌ Error processing email {message_id}: {e}")
+                    continue
+
+            # Sort by date (oldest first)
+            filtered_emails.sort(key=lambda x: x[1])
+            print(f"\n📊 Found {len(filtered_emails)} email(s) in the specified date range")
+            return filtered_emails
+
+        except Exception as e:
+            print(f"❌ Error searching emails: {e}")
+            return []
+
+    def _list_message_ids(self, service, query):
+        """Run a Gmail search query and return every matching message id"""
+        message_ids = []
+        page_token = None
+
+        while True:
+            response = service.users().messages().list(
+                userId='me', q=query, maxResults=500, pageToken=page_token
+            ).execute()
+
+            message_ids.extend(m['id'] for m in response.get('messages', []))
+
+            page_token = response.get('nextPageToken')
+            if not page_token:
+                break
+
+        return message_ids
 
     def extract_pdf_attachment(self, msg):
         """Extract PDF attachment from email message - COMPREHENSIVE ENHANCED VERSION"""
@@ -613,61 +731,54 @@ class CombinedSBIProcessor:
             except:
                 pass
 
-    def process_gmail_extraction_with_params(self, email_address, password, from_date_str, to_date_str, pdf_password):
-        """Main method for Gmail extraction with parameters (for web UI)"""
+    def process_gmail_extraction_oauth(self, creds, from_date_str, to_date_str, pdf_password):
+        """Main method for Gmail extraction using OAuth credentials (for web UI)"""
         print("\n" + "=" * 70)
-        print("🌟 STEP 1: GMAIL EXTRACTION (WEB UI MODE)")
+        print("🌟 STEP 1: GMAIL EXTRACTION (OAUTH WEB UI MODE)")
         print("=" * 70)
 
-        mail = self.connect_to_mailbox_with_credentials(email_address, password)
-        if not mail:
+        service = self.gmail_service_from_credentials(creds)
+        if not service:
             return 0
 
-        try:
-            mail.select('inbox')
+        account_email = self.get_authenticated_email(service)
+        if account_email:
+            print(f"👤 Signed in as: {account_email}")
 
-            # Get date range from parameters
-            from_date, to_date = self.get_date_range_with_params(from_date_str, to_date_str)
-            if not from_date or not to_date:
-                return 0
+        # Get date range from parameters
+        from_date, to_date = self.get_date_range_with_params(from_date_str, to_date_str)
+        if not from_date or not to_date:
+            return 0
 
-            # Find all emails in date range
-            filtered_emails = self.find_target_emails(mail, from_date, to_date)
-            if not filtered_emails:
-                print("❌ No emails found in the specified date range")
-                return 0
+        # Find all emails in date range
+        filtered_emails = self.find_target_emails_gmail_api(service, from_date, to_date)
+        if not filtered_emails:
+            print("❌ No emails found in the specified date range")
+            return 0
 
-            # Extract PDF attachments from all emails
-            print(f"\n📎 Extracting PDF attachments from {len(filtered_emails)} email(s)...")
-            emails_with_pdfs = []
+        # Extract PDF attachments from all emails
+        print(f"\n📎 Extracting PDF attachments from {len(filtered_emails)} email(s)...")
+        emails_with_pdfs = []
 
-            for msg, email_date, email_id in filtered_emails:
-                print(f"\n📧 Processing email from {email_date.strftime('%d/%m/%Y %H:%M')}")
-                filename, pdf_data = self.extract_pdf_attachment(msg)
+        for msg, email_date, email_id in filtered_emails:
+            print(f"\n📧 Processing email from {email_date.strftime('%d/%m/%Y %H:%M')}")
+            filename, pdf_data = self.extract_pdf_attachment(msg)
 
-                if filename and pdf_data:
-                    emails_with_pdfs.append((msg, email_date, email_id, filename, pdf_data))
-                    print(f"  ✅ PDF found: {filename} (Size: {len(pdf_data)} bytes)")
-                else:
-                    print(f"  ⚠️ No PDF attachment found")
+            if filename and pdf_data:
+                emails_with_pdfs.append((msg, email_date, email_id, filename, pdf_data))
+                print(f"  ✅ PDF found: {filename} (Size: {len(pdf_data)} bytes)")
+            else:
+                print(f"  ⚠️ No PDF attachment found")
 
-            if not emails_with_pdfs:
-                print("❌ No PDF attachments found in any of the emails")
-                return 0
+        if not emails_with_pdfs:
+            print("❌ No PDF attachments found in any of the emails")
+            return 0
 
-            print(f"\n📊 Found {len(emails_with_pdfs)} email(s) with PDF attachments")
+        print(f"\n📊 Found {len(emails_with_pdfs)} email(s) with PDF attachments")
 
-            # Decrypt all PDFs using provided password
-            successful, failed = self.decrypt_multiple_pdfs(emails_with_pdfs, pdf_password)
-            return successful
-
-        finally:
-            print("\n🔒 Closing Gmail connection...")
-            try:
-                mail.close()
-                mail.logout()
-            except:
-                pass
+        # Decrypt all PDFs using provided password
+        successful, failed = self.decrypt_multiple_pdfs(emails_with_pdfs, pdf_password)
+        return successful
 
     # ==================== PDF ANALYSIS METHODS ====================
 

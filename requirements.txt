@@ -1,0 +1,9 @@
+Flask
+PyPDF2
+pdfplumber
+pandas
+matplotlib
+seaborn
+pycryptodome
+google-auth-oauthlib
+google-api-python-client

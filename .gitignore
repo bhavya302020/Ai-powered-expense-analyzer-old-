@@ -1,0 +1,23 @@
+# OAuth credentials and tokens - NEVER commit these
+client_secret.json
+token.json
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Uploaded and generated statement files
+uploads/
+SBI_Statement_*.pdf
+decrypted*.pdf
+combined_sbi_transactions_*.json
+
+# Generated charts
+*.png
+
+# Logs and IDE configs
+*.log
+.claude/

@@ -112,28 +112,16 @@
                     <!-- Gmail Form -->
                     <div class="gmail-form-card" id="gmailFormCard">
                         <div class="form-header">
-                            <h2>Enter Your Gmail Details</h2>
-                            <p>We'll securely connect to your Gmail to extract bank statements</p>
+                            <h2>Connect your Gmail account</h2>
+                            <p>Sign in with Google to let us read your SBI statement emails</p>
                         </div>
 
                         <form class="gmail-form" id="gmailForm">
-                            <div class="form-group">
-                                <label for="gmailEmail">Gmail Address</label>
-                                <div class="input-wrapper">
-                                    <i data-lucide="mail"></i>
-                                    <input type="email" id="gmailEmail" placeholder="your.email@gmail.com" required>
-                                </div>
-                            </div>
-
-                            <div class="form-group">
-                                <label for="gmailPassword">App Password</label>
-                                <div class="input-wrapper">
-                                    <i data-lucide="key"></i>
-                                    <input type="password" id="gmailPassword" placeholder="16-character app password" required>
-                                </div>
-                                <div class="help-text">
-                                    <i data-lucide="info"></i>
-                                    <span>Need help? <a href="#" onclick="showAppPasswordHelp()">How to create an App Password</a></span>
+                            <!-- Google auth block - populated by script.js from /api/auth/status -->
+                            <div class="google-auth-block" id="googleAuthBlock">
+                                <div class="auth-loading">
+                                    <i data-lucide="loader"></i>
+                                    <span>Checking sign-in status...</span>
                                 </div>
                             </div>
 
@@ -166,7 +154,7 @@
                                 </div>
                             </div>
 
-                            <button type="submit" class="btn-primary btn-large" id="extractBtn">
+                            <button type="submit" class="btn-primary btn-large" id="extractBtn" disabled>
                                 <i data-lucide="download"></i>
                                 <span>Extract Bank Statements</span>
                             </button>
@@ -399,36 +387,59 @@
             </section>
         </main>
 
-        <!-- App Password Help Modal -->
+        <!-- Google Cloud Setup Help Modal -->
         <div class="modal" id="helpModal">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h3>How to Create Gmail App Password</h3>
+                    <h3>One-time Google Cloud setup</h3>
                     <button class="close-btn" onclick="closeHelpModal()">&times;</button>
                 </div>
                 <div class="modal-body">
+                    <p class="modal-intro">
+                        Sign-in needs an OAuth client tied to your own Google account.
+                        This takes about 10 minutes and is only done once.
+                    </p>
                     <div class="help-steps">
                         <div class="help-step">
                             <div class="step-number">1</div>
                             <div class="step-content">
-                                <h4>Enable 2-Factor Authentication</h4>
-                                <p>Go to your Google Account settings and enable 2FA if not already enabled</p>
+                                <h4>Create a project</h4>
+                                <p>Go to <a href="https://console.cloud.google.com" target="_blank" rel="noopener">console.cloud.google.com</a> and create a new project</p>
                             </div>
                         </div>
                         <div class="help-step">
                             <div class="step-number">2</div>
                             <div class="step-content">
-                                <h4>Generate App Password</h4>
-                                <p>Go to Security → App passwords → Select "Mail" → Generate</p>
+                                <h4>Enable the Gmail API</h4>
+                                <p>APIs &amp; Services → Library → search "Gmail API" → Enable</p>
                             </div>
                         </div>
                         <div class="help-step">
                             <div class="step-number">3</div>
                             <div class="step-content">
-                                <h4>Copy the Password</h4>
-                                <p>Copy the 16-character password and use it in the form above</p>
+                                <h4>Configure the consent screen</h4>
+                                <p>OAuth consent screen → External → add your own Gmail as a <strong>Test user</strong> → add the scope <code>gmail.readonly</code></p>
                             </div>
                         </div>
+                        <div class="help-step">
+                            <div class="step-number">4</div>
+                            <div class="step-content">
+                                <h4>Create an OAuth client ID</h4>
+                                <p>Credentials → Create credentials → OAuth client ID → <strong>Web application</strong>. Add this exact Authorized redirect URI:</p>
+                                <p><code>http://127.0.0.1:5005/auth/google/callback</code></p>
+                            </div>
+                        </div>
+                        <div class="help-step">
+                            <div class="step-number">5</div>
+                            <div class="step-content">
+                                <h4>Save the credentials file</h4>
+                                <p>Download the JSON and save it as <code>client_secret.json</code> in the project root, then restart the app</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-note">
+                        <i data-lucide="shield-check"></i>
+                        <span>Access is read-only — the app cannot send, modify, or delete your mail.</span>
                     </div>
                 </div>
             </div>

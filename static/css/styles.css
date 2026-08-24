@@ -1433,3 +1433,224 @@ body {
         padding: 2rem 1rem;
     }
 }
+
+/* ==================== Google OAuth sign-in ==================== */
+
+.google-auth-block {
+    margin-bottom: 1.5rem;
+}
+
+.auth-loading {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    background: rgba(51, 65, 85, 0.4);
+    color: var(--text-muted);
+    font-size: 0.9375rem;
+}
+
+.auth-loading i {
+    width: 18px;
+    height: 18px;
+    animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+/* Google brand guidelines: white surface, Roboto, unmodified logo */
+.google-signin-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.875rem 1.5rem;
+    background: #ffffff;
+    color: #3c4043;
+    border: 1px solid #dadce0;
+    border-radius: var(--border-radius);
+    font-family: 'Roboto', 'Inter', sans-serif;
+    font-size: 1rem;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition: var(--transition);
+    box-shadow: var(--shadow-md);
+}
+
+.google-signin-btn:hover {
+    background: #f8f9fa;
+    box-shadow: var(--shadow-lg);
+    transform: translateY(-2px);
+}
+
+.google-icon {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+}
+
+.auth-help {
+    justify-content: center;
+}
+
+/* Signed-in state */
+.auth-signed-in {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--success-color);
+    border-radius: var(--border-radius);
+    background: rgba(16, 185, 129, 0.08);
+}
+
+.auth-signed-in > i {
+    width: 22px;
+    height: 22px;
+    color: var(--success-color);
+    flex-shrink: 0;
+}
+
+.auth-signed-in-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    flex: 1;
+    min-width: 0;
+}
+
+.auth-signed-in-text strong {
+    font-size: 0.8125rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--success-color);
+}
+
+.auth-signed-in-text span {
+    font-size: 0.9375rem;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.auth-signed-in .btn-secondary,
+.auth-setup-required .btn-secondary {
+    padding: 0.5rem 1rem;
+    font-size: 0.875rem;
+    border-width: 1px;
+    flex-shrink: 0;
+}
+
+/* Setup-required state (no client_secret.json yet) */
+.auth-setup-required {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--warning-color);
+    border-radius: var(--border-radius);
+    background: rgba(245, 158, 11, 0.08);
+}
+
+.auth-setup-required > i {
+    width: 22px;
+    height: 22px;
+    color: var(--warning-color);
+    flex-shrink: 0;
+}
+
+.auth-setup-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    flex: 1;
+    min-width: 0;
+}
+
+.auth-setup-text strong {
+    font-size: 0.9375rem;
+    color: var(--warning-color);
+}
+
+.auth-setup-text span {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+/* Extract button stays inert until a Google session exists */
+.btn-primary:disabled,
+.btn-primary:disabled:hover {
+    background: var(--surface-bg);
+    color: var(--text-muted);
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+    opacity: 0.7;
+}
+
+/* Setup modal additions */
+.modal-intro {
+    margin-bottom: 1.5rem;
+    color: var(--text-secondary);
+    font-size: 0.9375rem;
+    line-height: 1.6;
+}
+
+.modal-note {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    margin-top: 1.5rem;
+    padding: 0.875rem 1rem;
+    border-radius: var(--border-radius);
+    background: rgba(16, 185, 129, 0.08);
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+}
+
+.modal-note i {
+    width: 18px;
+    height: 18px;
+    color: var(--success-color);
+    flex-shrink: 0;
+}
+
+.step-content code {
+    display: inline-block;
+    padding: 0.15rem 0.4rem;
+    border-radius: 4px;
+    background: rgba(99, 102, 241, 0.12);
+    color: var(--primary-light);
+    font-family: 'Consolas', 'Monaco', monospace;
+    font-size: 0.8125rem;
+    word-break: break-all;
+}
+
+.step-content a {
+    color: var(--primary-color);
+    text-decoration: none;
+    font-weight: 500;
+}
+
+.step-content a:hover {
+    text-decoration: underline;
+}
+
+@media (max-width: 768px) {
+    .auth-signed-in,
+    .auth-setup-required {
+        flex-wrap: wrap;
+    }
+
+    .auth-signed-in .btn-secondary,
+    .auth-setup-required .btn-secondary {
+        width: 100%;
+    }
+}
