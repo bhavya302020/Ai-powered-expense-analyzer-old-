@@ -21,7 +21,10 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 import glob
 import json
+import hashlib
 from googleapiclient.discovery import build
+
+import categorizer
 
 # This module's progress output contains emoji. On Windows stdout defaults to
 # cp1252 and print() raises UnicodeEncodeError, so force UTF-8 here too for
@@ -34,19 +37,13 @@ class CombinedSBIProcessor:
     def __init__(self):
         self.df = None
         self.all_statements_df = None
-        self.categories = {
-            "Food & Dining": ['swiggy', 'zomato', 'restaurant', 'paytm.d', 'paytm', 'food', 'cafe', 'hotel', 'dining', 'dominos', 'pizza', 'kfc', 'mcdonalds'],
-            "Shopping": ['amazon', 'flipkart', 'meesho', 'myntra', 'mayuri a', 'shopping', 'mall', 'store', 'retail', 'purchase', 'buy'],
-            "Transport": ['uber', 'ola', 'cab', 'irctc', 'taxi', 'metro', 'bus', 'petrol', 'fuel', 'travel', 'booking', 'flight'],
-            "Income": ['salary', 'credit', 'payme', 'decentro', 'refund', 'interest', 'dividend', 'bonus', 'cashback'],
-            "Education": ['vit', 'club', 'school', 'college', 'university', 'fees', 'tuition', 'course', 'training'],
-            "Cash Withdrawal": ['atm', 'withdrawal', 'cash', 'pos'],
-            "Utilities": ['electricity', 'water', 'gas', 'mobile', 'internet', 'broadband', 'recharge', 'bill'],
-            "Healthcare": ['hospital', 'medical', 'pharmacy', 'doctor', 'clinic', 'medicine', 'health'],
-            "Entertainment": ['movie', 'netflix', 'spotify', 'gaming', 'theatre', 'subscription', 'entertainment'],
-            "Investment": ['mutual fund', 'sip', 'fd', 'insurance', 'policy', 'investment', 'equity'],
-            "Transfer": ['neft', 'imps', 'rtgs', 'upi', 'transfer', 'payment']
-        }
+        # Name fragments of the account holder, used to tell "moved money to my
+        # own account" apart from "paid a person". Populated by the web app from
+        # the signed-in Google profile; empty for the CLI path.
+        self.self_names = set()
+        # Kept for the legacy CLI summary output. Live categorization now goes
+        # through the `categorizer` module -- see categorize_transaction().
+        self.categories = categorizer.CATEGORIES
 
     # ==================== HELPER METHODS ====================
     
@@ -613,10 +610,27 @@ class CombinedSBIProcessor:
         password = self.safe_password_input("Enter password for PDF decryption: ")
         return password.strip() if password else None
 
-    def decrypt_multiple_pdfs(self, emails_with_pdfs, pdf_password):
-        """Decrypt multiple PDFs using the same password"""
+    def decrypt_multiple_pdfs(self, emails_with_pdfs, pdf_password, output_dir='.',
+                              skip_if_seen=None, details=None):
+        """Decrypt multiple PDFs using the same password.
+
+        Output files are named after the sha256 of the *encrypted* attachment
+        bytes rather than the email timestamp. The old timestamp naming appended
+        _v1.._v11 whenever a statement was re-downloaded, and because the parser
+        globbed the whole folder, every one of those copies was parsed again --
+        that is where the 554 duplicate transactions came from. A content hash
+        makes a re-download overwrite itself instead.
+
+        `skip_if_seen(sha256, message_id) -> bool` lets the caller avoid
+        decrypting a statement that is already in the database.
+        `details` is an optional list that receives one dict per saved file so
+        the caller can ingest exactly the new files.
+        """
         successful_decryptions = 0
         failed_decryptions = 0
+        skipped = 0
+
+        os.makedirs(output_dir, exist_ok=True)
 
         print(f"\n🔓 Starting decryption of {len(emails_with_pdfs)} PDF(s)...")
         print("=" * 60)
@@ -625,6 +639,13 @@ class CombinedSBIProcessor:
             try:
                 print(f"\n📄 Processing PDF {i}/{len(emails_with_pdfs)}: {filename}")
                 print(f"📅 Email date: {email_date.strftime('%d/%m/%Y %H:%M:%S')}")
+
+                file_sha256 = hashlib.sha256(pdf_data).hexdigest()
+
+                if skip_if_seen and skip_if_seen(file_sha256, email_id):
+                    print(f"⏭️ Already imported, skipping: {filename}")
+                    skipped += 1
+                    continue
 
                 pdf_reader = PdfReader(io.BytesIO(pdf_data))
 
@@ -638,24 +659,25 @@ class CombinedSBIProcessor:
                 for page in pdf_reader.pages:
                     pdf_writer.add_page(page)
 
-                # Create filename with email date
                 date_str = email_date.strftime("%Y-%m-%d")
-                time_str = email_date.strftime("%H%M")
-                output_filename = f"SBI_Statement_{date_str}_{time_str}.pdf"
-
-                # Ensure unique filename if file already exists
-                counter = 1
-                base_filename = output_filename
-                while os.path.exists(output_filename):
-                    name, ext = os.path.splitext(base_filename)
-                    output_filename = f"{name}_v{counter}{ext}"
-                    counter += 1
+                output_filename = os.path.join(
+                    output_dir, f"SBI_Statement_{date_str}_{file_sha256[:12]}.pdf"
+                )
 
                 with open(output_filename, "wb") as output_file:
                     pdf_writer.write(output_file)
 
                 print(f"✅ Successfully saved as: {output_filename}")
                 successful_decryptions += 1
+
+                if details is not None:
+                    details.append({
+                        'path': output_filename,
+                        'file_sha256': file_sha256,
+                        'gmail_message_id': email_id,
+                        'email_date': email_date,
+                        'file_name': filename,
+                    })
 
             except Exception as e:
                 print(f"❌ Error processing {filename}: {e}")
@@ -664,8 +686,9 @@ class CombinedSBIProcessor:
         print("\n" + "=" * 60)
         print("📊 GMAIL EXTRACTION SUMMARY:")
         print(f"✅ Successfully decrypted: {successful_decryptions} PDF(s)")
+        print(f"⏭️ Already imported: {skipped} PDF(s)")
         print(f"❌ Failed to decrypt: {failed_decryptions} PDF(s)")
-        print(f"📁 Files saved in: {os.path.abspath('.')}")
+        print(f"📁 Files saved in: {os.path.abspath(output_dir)}")
 
         return successful_decryptions, failed_decryptions
 
@@ -731,7 +754,8 @@ class CombinedSBIProcessor:
             except:
                 pass
 
-    def process_gmail_extraction_oauth(self, creds, from_date_str, to_date_str, pdf_password):
+    def process_gmail_extraction_oauth(self, creds, from_date_str, to_date_str, pdf_password,
+                                       output_dir='.', skip_if_seen=None, details=None):
         """Main method for Gmail extraction using OAuth credentials (for web UI)"""
         print("\n" + "=" * 70)
         print("🌟 STEP 1: GMAIL EXTRACTION (OAUTH WEB UI MODE)")
@@ -777,7 +801,10 @@ class CombinedSBIProcessor:
         print(f"\n📊 Found {len(emails_with_pdfs)} email(s) with PDF attachments")
 
         # Decrypt all PDFs using provided password
-        successful, failed = self.decrypt_multiple_pdfs(emails_with_pdfs, pdf_password)
+        successful, failed = self.decrypt_multiple_pdfs(
+            emails_with_pdfs, pdf_password,
+            output_dir=output_dir, skip_if_seen=skip_if_seen, details=details
+        )
         return successful
 
     # ==================== PDF ANALYSIS METHODS ====================
@@ -805,6 +832,40 @@ class CombinedSBIProcessor:
             print("  - decrypted*.pdf")
 
         return files
+
+    def extract_account_holder(self, pdf_file):
+        """Return the account holder name printed on the statement, or None.
+
+        SBI's first page carries it twice: 'Welcome Mr. BHAVY GUPTA' at the top
+        and a 'My Name Mr. BHAVY GUPTA' field below. Knowing it lets
+        self-transfers be told apart from third-party payments, because SBI
+        truncates the counterparty name to 8 characters ('BHAVY GU') and that
+        prefix is only meaningful against the owner's real name.
+        """
+        try:
+            with pdfplumber.open(pdf_file) as pdf:
+                if not pdf.pages:
+                    return None
+                text = pdf.pages[0].extract_text() or ""
+        except Exception as e:
+            print(f"⚠️ Could not read account holder from {pdf_file}: {e}")
+            return None
+
+        # 'My Name' is the labelled field, so prefer it over the greeting. The
+        # name runs into the next field on the same line ('... GUPTA My Address'),
+        # so match whole all-caps words only -- that stops at 'My' on its own.
+        patterns = [
+            r'My\s+Name\s+(?:Mr|Mrs|Ms|Dr|Shri|Smt)?\.?\s*((?:[A-Z]{2,}\s+)*[A-Z]{2,})',
+            r'Welcome\s+(?:Mr|Mrs|Ms|Dr|Shri|Smt)?\.?\s*((?:[A-Z]{2,}\s+)*[A-Z]{2,})',
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, text)
+            if not match:
+                continue
+            name = ' '.join(match.group(1).split())
+            if len(name) >= 3:
+                return name
+        return None
 
     def extract_lines_from_pdf(self, pdf_file):
         """Extract text lines from PDF"""
@@ -939,21 +1000,35 @@ class CombinedSBIProcessor:
 
         return pd.DataFrame(rows)
 
-    def categorize_transaction(self, description):
-        """Categorize transaction based on description"""
-        d = description.lower()
-        for category, keywords in self.categories.items():
-            if any(keyword in d for keyword in keywords):
-                return category
-        return "Other"
+    def categorize_transaction(self, description, txn_type=None):
+        """Categorize a transaction.
+
+        Delegates to the `categorizer` module, which matches keywords against
+        the merchant portion of the description only. Matching the whole string
+        used to put ~60% of spending in Transfer (because every SBI description
+        contains "UPI") and labelled debits as Income (because the trailing note
+        field reads "Payme").
+        """
+        return categorizer.categorize(
+            description,
+            payee=categorizer.extract_payee(description),
+            txn_type=txn_type,
+            self_names=self.self_names,
+        )
 
     def process_dataframe(self, df, source_file):
         """Process and clean the dataframe"""
         if df.empty:
             return df
 
-        # Add categories and source file
-        df['Category'] = df['Description'].apply(self.categorize_transaction)
+        # Payee is the counterparty pulled out of the description. Stored
+        # alongside the row so category overrides and merchant views can group
+        # on it instead of re-parsing text every time.
+        df['Payee'] = df['Description'].apply(categorizer.extract_payee)
+        df['Category'] = df.apply(
+            lambda r: self.categorize_transaction(r['Description'], r.get('Type')),
+            axis=1
+        )
         df['Source_File'] = source_file
 
         # Sort by date

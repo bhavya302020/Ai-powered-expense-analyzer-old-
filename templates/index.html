@@ -21,15 +21,15 @@
                     <span class="logo-text">FinanceFlow</span>
                 </div>
             </div>
-            
+
             <ul class="nav-menu">
-                <li class="nav-item active" data-page="gmail-extract">
-                    <i data-lucide="mail"></i>
-                    <span>Gmail Extract</span>
-                </li>
-                <li class="nav-item" data-page="dashboard">
+                <li class="nav-item active" data-page="dashboard">
                     <i data-lucide="layout-dashboard"></i>
                     <span>Dashboard</span>
+                </li>
+                <li class="nav-item" data-page="analysis">
+                    <i data-lucide="calendar-search"></i>
+                    <span>Analysis</span>
                 </li>
                 <li class="nav-item" data-page="transactions">
                     <i data-lucide="receipt"></i>
@@ -43,7 +43,22 @@
                     <i data-lucide="bar-chart-3"></i>
                     <span>Analytics</span>
                 </li>
+                <li class="nav-item" data-page="gmail-extract">
+                    <i data-lucide="mail"></i>
+                    <span>Gmail Extract</span>
+                </li>
             </ul>
+
+            <!-- Sync state lives in the sidebar so it is visible from every page -->
+            <div class="sidebar-sync" id="sidebarSync">
+                <div class="sync-line">
+                    <i data-lucide="refresh-cw"></i>
+                    <span id="syncStatusText">Not signed in</span>
+                </div>
+                <button class="btn-ghost" id="fullResyncBtn" onclick="runFullResync()" disabled>
+                    Full resync
+                </button>
+            </div>
         </nav>
 
         <!-- Main Content Area -->
@@ -54,17 +69,496 @@
                     <button class="menu-toggle" id="menuToggle">
                         <i data-lucide="menu"></i>
                     </button>
-                    <h1 class="page-title">Gmail Extract</h1>
+                    <h1 class="page-title">Dashboard</h1>
                 </div>
                 <div class="header-right">
-                    <div class="user-profile">
-                        <img src="https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=40&h=40&fit=crop&crop=face" alt="Profile">
+                    <!-- Profile dropdown -->
+                    <div class="user-profile" id="userProfile">
+                        <button class="avatar-btn" id="avatarBtn" aria-haspopup="true" aria-expanded="false">
+                            <span class="avatar" id="headerAvatar">?</span>
+                            <i data-lucide="chevron-down" class="avatar-caret"></i>
+                        </button>
+
+                        <div class="profile-menu" id="profileMenu">
+                            <div class="profile-menu-header">
+                                <span class="avatar avatar-lg" id="menuAvatar">?</span>
+                                <div class="profile-menu-id">
+                                    <strong id="menuName">Not signed in</strong>
+                                    <span id="menuEmail">Sign in with Google to begin</span>
+                                </div>
+                            </div>
+
+                            <div class="profile-menu-items" id="profileMenuItems">
+                                <button class="profile-menu-item" onclick="openProfileDetails()">
+                                    <i data-lucide="user"></i>
+                                    <span>User details</span>
+                                </button>
+
+                                <!-- PDF password: masked, edited inline -->
+                                <button class="profile-menu-item" onclick="toggleProfilePanel('pdfPasswordPanel')">
+                                    <i data-lucide="shield"></i>
+                                    <span>PDF password</span>
+                                    <span class="menu-hint" id="pdfPasswordHint">Not set</span>
+                                </button>
+                                <div class="profile-panel" id="pdfPasswordPanel">
+                                    <label for="pdfPasswordInput">SBI statement password</label>
+                                    <input type="password" id="pdfPasswordInput"
+                                           placeholder="Last 5 digits of mobile + DDMMYY"
+                                           autocomplete="off">
+                                    <p class="panel-note">
+                                        Stored encrypted on this machine so you are not asked again.
+                                    </p>
+                                    <div class="panel-actions">
+                                        <button class="btn-mini primary" onclick="savePdfPassword()">Save</button>
+                                        <button class="btn-mini" onclick="clearPdfPassword()">Clear</button>
+                                    </div>
+                                </div>
+
+                                <!-- Avatar source -->
+                                <button class="profile-menu-item" onclick="toggleProfilePanel('avatarPanel')">
+                                    <i data-lucide="image"></i>
+                                    <span>Change image</span>
+                                    <span class="menu-hint" id="avatarModeHint">Google</span>
+                                </button>
+                                <div class="profile-panel" id="avatarPanel">
+                                    <div class="avatar-options">
+                                        <button class="avatar-option" data-mode="google" onclick="setAvatarMode('google')">
+                                            <i data-lucide="at-sign"></i>
+                                            <span>Google photo</span>
+                                        </button>
+                                        <button class="avatar-option" data-mode="initials" onclick="setAvatarMode('initials')">
+                                            <i data-lucide="type"></i>
+                                            <span>Initials</span>
+                                        </button>
+                                        <button class="avatar-option" data-mode="upload" onclick="document.getElementById('avatarFileInput').click()">
+                                            <i data-lucide="upload"></i>
+                                            <span>Upload</span>
+                                        </button>
+                                    </div>
+                                    <input type="file" id="avatarFileInput" accept="image/*" hidden>
+                                </div>
+
+                                <button class="profile-menu-item" onclick="switchGoogleAccount()">
+                                    <i data-lucide="users"></i>
+                                    <span>Change account</span>
+                                </button>
+
+                                <button class="profile-menu-item danger" onclick="signOutGoogle()">
+                                    <i data-lucide="log-out"></i>
+                                    <span>Logout</span>
+                                </button>
+                            </div>
+
+                            <!-- Shown instead of the items when signed out -->
+                            <div class="profile-menu-signedout" id="profileMenuSignedOut" hidden>
+                                <a class="google-signin-btn" href="/auth/google/login">
+                                    <svg class="google-icon" viewBox="0 0 18 18" aria-hidden="true">
+                                        <path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.62z"/>
+                                        <path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.91-2.26c-.81.54-1.84.86-3.05.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.34A9 9 0 0 0 9 18z"/>
+                                        <path fill="#FBBC05" d="M3.97 10.71a5.41 5.41 0 0 1 0-3.42V4.96H.96a9 9 0 0 0 0 8.08l3.01-2.33z"/>
+                                        <path fill="#EA4335" d="M9 3.58c1.32 0 2.5.46 3.44 1.35l2.58-2.58C13.46.89 11.43 0 9 0A9 9 0 0 0 .96 4.96l3.01 2.33C4.68 5.17 6.66 3.58 9 3.58z"/>
+                                    </svg>
+                                    <span>Sign in with Google</span>
+                                </a>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </header>
 
-            <!-- Gmail Extract Page (Primary Feature) -->
-            <section class="page active" id="gmail-extract">
+            <!-- ==================== Dashboard ==================== -->
+            <section class="page active" id="dashboard">
+                <div class="dashboard-grid">
+                    <!-- Month picker: the dashboard opens on the newest month -->
+                    <div class="month-bar">
+                        <div class="month-bar-left">
+                            <i data-lucide="calendar-range"></i>
+                            <label for="dashboardMonth">Showing</label>
+                            <select id="dashboardMonth" class="month-select"></select>
+                        </div>
+                        <div class="month-bar-right" id="monthBarNote"></div>
+                    </div>
+
+                    <!-- Selected month: stat cards with real month-over-month deltas -->
+                    <div class="stats-row">
+                        <div class="stat-card income">
+                            <div class="stat-icon"><i data-lucide="trending-up"></i></div>
+                            <div class="stat-content">
+                                <h3>Income</h3>
+                                <p class="stat-value" id="statIncome">₹0</p>
+                                <span class="stat-change neutral" id="deltaIncome">--</span>
+                            </div>
+                        </div>
+
+                        <div class="stat-card expenses">
+                            <div class="stat-icon"><i data-lucide="trending-down"></i></div>
+                            <div class="stat-content">
+                                <h3>Expenses</h3>
+                                <p class="stat-value" id="statExpenses">₹0</p>
+                                <span class="stat-change neutral" id="deltaExpenses">--</span>
+                            </div>
+                        </div>
+
+                        <div class="stat-card balance">
+                            <div class="stat-icon"><i data-lucide="wallet"></i></div>
+                            <div class="stat-content">
+                                <h3>Net Flow</h3>
+                                <p class="stat-value" id="statNet">₹0</p>
+                                <span class="stat-change neutral" id="deltaNet">--</span>
+                            </div>
+                        </div>
+
+                        <div class="stat-card transactions">
+                            <div class="stat-icon"><i data-lucide="activity"></i></div>
+                            <div class="stat-content">
+                                <h3>Transactions</h3>
+                                <p class="stat-value" id="statTxns">0</p>
+                                <span class="stat-change neutral" id="deltaTxns">--</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Selected month: where the money went -->
+                    <div class="charts-section">
+                        <div class="chart-container">
+                            <div class="chart-header">
+                                <h3>Spending by Category</h3>
+                                <span class="chart-sub" id="monthCategorySub"></span>
+                            </div>
+                            <div class="canvas-wrap"><canvas id="monthCategoryChart"></canvas></div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="section-header">
+                                <h3>Top Merchants</h3>
+                            </div>
+                            <div class="merchant-list" id="topMerchants"></div>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="section-header">
+                            <h3>Daily Activity</h3>
+                            <span class="chart-sub" id="monthDailySub"></span>
+                        </div>
+                        <div class="canvas-wrap tall"><canvas id="monthDailyChart"></canvas></div>
+                    </div>
+
+                    <!-- All-time trends, below the selected month -->
+                    <div class="section-divider"><span>All-time trends</span></div>
+
+                    <div class="charts-section">
+                        <div class="chart-container large">
+                            <div class="chart-header">
+                                <h3>Income vs Expenses</h3>
+                            </div>
+                            <div class="canvas-wrap"><canvas id="spendingChart"></canvas></div>
+                        </div>
+
+                        <div class="chart-container">
+                            <div class="chart-header">
+                                <h3>Category Breakdown</h3>
+                            </div>
+                            <div class="canvas-wrap"><canvas id="categoryChart"></canvas></div>
+                        </div>
+                    </div>
+
+                    <!-- Per-month breakdown: clicking a row switches the selected month -->
+                    <div class="panel">
+                        <div class="section-header">
+                            <h3>Monthly Breakdown</h3>
+                            <span class="chart-sub">Click a month to load it above</span>
+                        </div>
+                        <div class="transactions-table flush">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Month</th>
+                                        <th>Credits</th>
+                                        <th>Debits</th>
+                                        <th>Net</th>
+                                        <th>Txns</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="monthlyBreakdownBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="section-header">
+                            <h3>Recent Transactions</h3>
+                            <span class="chart-sub" id="recentSub"></span>
+                        </div>
+                        <div class="transaction-list" id="recentTransactions"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== Analysis ==================== -->
+            <section class="page" id="analysis">
+                <div class="analysis-container">
+                    <div class="tab-bar">
+                        <button class="tab-btn active" data-tab="monthwise">
+                            <i data-lucide="calendar-days"></i><span>Month-wise</span>
+                        </button>
+                        <button class="tab-btn" data-tab="datewise">
+                            <i data-lucide="calendar-clock"></i><span>Date-wise</span>
+                        </button>
+                    </div>
+
+                    <!-- Month-wise -->
+                    <div class="tab-panel active" id="tab-monthwise">
+                        <div class="control-bar">
+                            <label for="analysisMonth">Month</label>
+                            <select id="analysisMonth" class="month-select"></select>
+                        </div>
+
+                        <div class="mini-stats" id="analysisMonthStats"></div>
+
+                        <div class="charts-section">
+                            <div class="chart-container">
+                                <div class="chart-header"><h3>Category Split</h3></div>
+                                <div class="canvas-wrap"><canvas id="analysisMonthCategoryChart"></canvas></div>
+                            </div>
+                            <div class="chart-container">
+                                <div class="chart-header"><h3>Daily Totals</h3></div>
+                                <div class="canvas-wrap"><canvas id="analysisMonthDailyChart"></canvas></div>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="section-header">
+                                <h3>Transactions</h3>
+                                <span class="chart-sub" id="analysisMonthCount"></span>
+                            </div>
+                            <div class="transactions-table flush">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th><th>Description</th><th>Category</th>
+                                            <th>Type</th><th>Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="analysisMonthTxns"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Date-wise -->
+                    <div class="tab-panel" id="tab-datewise">
+                        <div class="control-bar">
+                            <label for="analysisFrom">From</label>
+                            <input type="date" id="analysisFrom" class="date-filter">
+                            <label for="analysisTo">To</label>
+                            <input type="date" id="analysisTo" class="date-filter">
+                            <button class="btn-primary btn-compact" onclick="window.financeApp.loadDateAnalysis()">
+                                Analyze
+                            </button>
+                            <span class="chart-sub">Set both dates the same for a single day</span>
+                        </div>
+
+                        <div class="mini-stats" id="analysisRangeStats"></div>
+
+                        <div class="charts-section">
+                            <div class="chart-container large">
+                                <div class="chart-header"><h3>Day by Day</h3></div>
+                                <div class="canvas-wrap"><canvas id="analysisRangeDailyChart"></canvas></div>
+                            </div>
+                            <div class="chart-container">
+                                <div class="chart-header"><h3>Category Split</h3></div>
+                                <div class="canvas-wrap"><canvas id="analysisRangeCategoryChart"></canvas></div>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="section-header">
+                                <h3>Transactions</h3>
+                                <span class="chart-sub" id="analysisRangeCount"></span>
+                            </div>
+                            <div class="transactions-table flush">
+                                <table>
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th><th>Description</th><th>Category</th>
+                                            <th>Type</th><th>Amount</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="analysisRangeTxns"></tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== Transactions ==================== -->
+            <section class="page" id="transactions">
+                <div class="transactions-container">
+                    <div class="transactions-header">
+                        <h2>All Transactions</h2>
+                        <div class="header-tools">
+                            <div class="view-toggle">
+                                <button class="toggle-btn active" data-view="list">
+                                    <i data-lucide="list"></i><span>List</span>
+                                </button>
+                                <button class="toggle-btn" data-view="category">
+                                    <i data-lucide="layout-grid"></i><span>By Category</span>
+                                </button>
+                            </div>
+                            <button class="btn-ghost" id="manageRulesBtn" title="Your category overrides">
+                                <i data-lucide="sliders-horizontal"></i><span>My rules</span>
+                            </button>
+                            <button class="btn-ghost" id="exportJsonBtn" title="Download the full analysis as JSON">
+                                <i data-lucide="download"></i><span>Export JSON</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="filter-controls">
+                        <select class="category-filter" id="categoryFilter">
+                            <option value="">All Categories</option>
+                        </select>
+                        <select class="category-filter" id="typeFilter">
+                            <option value="">All Types</option>
+                            <option value="Debit">Debit</option>
+                            <option value="Credit">Credit</option>
+                        </select>
+                        <select class="category-filter" id="monthFilter">
+                            <option value="">All Months</option>
+                        </select>
+                        <input type="date" class="date-filter" id="fromDateFilter">
+                        <input type="date" class="date-filter" id="toDateFilter">
+                        <button class="btn-primary btn-compact" id="applyFiltersBtn">Apply Filters</button>
+                        <button class="btn-ghost" id="clearFiltersBtn">Clear</button>
+                    </div>
+
+                    <div class="result-line" id="txnResultLine"></div>
+
+                    <!-- List view -->
+                    <div id="transactionsListView">
+                        <div class="transactions-table">
+                            <table id="transactionsTable">
+                                <thead>
+                                    <tr>
+                                        <th>Date</th>
+                                        <th>Description</th>
+                                        <th>Category</th>
+                                        <th>Type</th>
+                                        <th>Amount</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="transactionsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- By-category view -->
+                    <div id="transactionsCategoryView" hidden>
+                        <div class="category-accordion" id="categoryAccordion"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== AI Insights ==================== -->
+            <section class="page" id="insights">
+                <div class="insights-container">
+                    <div class="insights-header">
+                        <h2>AI-Powered Financial Insights</h2>
+                        <div class="ai-avatar">
+                            <i data-lucide="brain"></i>
+                        </div>
+                    </div>
+
+                    <div class="control-bar center">
+                        <label for="insightsMonth">Scope</label>
+                        <select id="insightsMonth" class="month-select">
+                            <option value="">All time</option>
+                        </select>
+                    </div>
+
+                    <div class="insights-grid">
+                        <div class="insight-card spending-pattern">
+                            <div class="insight-icon">
+                                <i data-lucide="pie-chart"></i>
+                            </div>
+                            <h3>Spending Pattern Analysis</h3>
+                            <p id="spendingInsight">Analyzing your spending patterns...</p>
+                            <div class="insight-action">
+                                <button class="btn-secondary" onclick="viewTransactions()">View Details</button>
+                            </div>
+                        </div>
+
+                        <div class="insight-card budget-recommendation">
+                            <div class="insight-icon">
+                                <i data-lucide="target"></i>
+                            </div>
+                            <h3>Budget Recommendations</h3>
+                            <p id="budgetInsight">Generating personalized budget suggestions...</p>
+                            <div class="insight-action">
+                                <button class="btn-secondary" onclick="viewAnalysis()">See Breakdown</button>
+                            </div>
+                        </div>
+
+                        <div class="insight-card savings-opportunity">
+                            <div class="insight-icon">
+                                <i data-lucide="piggy-bank"></i>
+                            </div>
+                            <h3>Savings Opportunities</h3>
+                            <p id="savingsInsight">Identifying potential savings areas...</p>
+                            <div class="insight-action">
+                                <button class="btn-secondary" onclick="viewCategories()">By Category</button>
+                            </div>
+                        </div>
+
+                        <div class="insight-card financial-health">
+                            <div class="insight-icon">
+                                <i data-lucide="heart"></i>
+                            </div>
+                            <h3>Financial Health Score</h3>
+                            <div class="health-score">
+                                <div class="score-circle">
+                                    <div class="score-fill"></div>
+                                    <span class="score-text">--</span>
+                                </div>
+                            </div>
+                            <p id="healthInsight">Calculating your financial health...</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== Analytics ==================== -->
+            <section class="page" id="analytics">
+                <div class="analytics-container">
+                    <h2>Advanced Analytics</h2>
+                    <div class="analytics-grid">
+                        <div class="chart-container">
+                            <div class="chart-header"><h3>Monthly Comparison</h3></div>
+                            <div class="canvas-wrap"><canvas id="monthlyChart"></canvas></div>
+                        </div>
+                        <div class="chart-container">
+                            <div class="chart-header"><h3>Transaction Volume by Weekday</h3></div>
+                            <div class="canvas-wrap"><canvas id="volumeChart"></canvas></div>
+                        </div>
+                        <div class="chart-container wide">
+                            <div class="chart-header"><h3>Balance Trend</h3></div>
+                            <div class="canvas-wrap"><canvas id="balanceChart"></canvas></div>
+                        </div>
+                        <div class="chart-container wide">
+                            <div class="chart-header">
+                                <h3>Category Trend Over Time</h3>
+                                <span class="chart-sub">Top 6 spending categories per month</span>
+                            </div>
+                            <div class="canvas-wrap"><canvas id="categoryTrendChart"></canvas></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ==================== Gmail Extract ==================== -->
+            <section class="page" id="gmail-extract">
                 <div class="gmail-extract-container">
                     <!-- Hero Section -->
                     <div class="hero-section">
@@ -73,7 +567,7 @@
                                 <i data-lucide="mail"></i>
                             </div>
                             <h1>Extract Bank Statements from Gmail</h1>
-                            <p>Automatically extract and analyze your SBI bank statements directly from your Gmail inbox</p>
+                            <p>New statements sync automatically after sign-in. Use this page to pull a specific date range or upload PDFs by hand.</p>
                         </div>
                     </div>
 
@@ -112,8 +606,8 @@
                     <!-- Gmail Form -->
                     <div class="gmail-form-card" id="gmailFormCard">
                         <div class="form-header">
-                            <h2>Connect your Gmail account</h2>
-                            <p>Sign in with Google to let us read your SBI statement emails</p>
+                            <h2>Manual date-range extract</h2>
+                            <p>Everything found here is deduplicated against what you already have</p>
                         </div>
 
                         <form class="gmail-form" id="gmailForm">
@@ -142,13 +636,13 @@
                                 </div>
                             </div>
 
-                            <div class="form-group">
+                            <div class="form-group" id="pdfPasswordGroup">
                                 <label for="pdfPassword">PDF Password</label>
                                 <div class="input-wrapper">
                                     <i data-lucide="shield"></i>
-                                    <input type="password" id="pdfPassword" placeholder="Last 5 digits + DOB (e.g., 67890150390)" required>
+                                    <input type="password" id="pdfPassword" placeholder="Last 5 digits + DOB (e.g., 67890150390)">
                                 </div>
-                                <div class="help-text">
+                                <div class="help-text" id="pdfPasswordHelp">
                                     <i data-lucide="info"></i>
                                     <span>Format: Last 5 digits of mobile + DDMMYY</span>
                                 </div>
@@ -176,7 +670,7 @@
                     <div class="results-section" id="resultsSection" style="display: none;">
                         <div class="results-header">
                             <h2>Extraction Complete!</h2>
-                            <p>Your bank statements have been processed successfully</p>
+                            <p id="resultsMessage">Your bank statements have been processed successfully</p>
                         </div>
                         <div class="results-actions">
                             <button class="btn-primary" onclick="viewDashboard()">
@@ -191,201 +685,70 @@
                     </div>
                 </div>
             </section>
-
-            <!-- Dashboard Page -->
-            <section class="page" id="dashboard">
-                <div class="dashboard-grid">
-                    <!-- Quick Stats Cards -->
-                    <div class="stats-row">
-                        <div class="stat-card income">
-                            <div class="stat-icon">
-                                <i data-lucide="trending-up"></i>
-                            </div>
-                            <div class="stat-content">
-                                <h3>Total Income</h3>
-                                <p class="stat-value">₹0</p>
-                                <span class="stat-change positive">+2.5%</span>
-                            </div>
-                        </div>
-                        
-                        <div class="stat-card expenses">
-                            <div class="stat-icon">
-                                <i data-lucide="trending-down"></i>
-                            </div>
-                            <div class="stat-content">
-                                <h3>Total Expenses</h3>
-                                <p class="stat-value">₹0</p>
-                                <span class="stat-change negative">-1.2%</span>
-                            </div>
-                        </div>
-                        
-                        <div class="stat-card balance">
-                            <div class="stat-icon">
-                                <i data-lucide="wallet"></i>
-                            </div>
-                            <div class="stat-content">
-                                <h3>Net Balance</h3>
-                                <p class="stat-value">₹0</p>
-                                <span class="stat-change positive">+5.8%</span>
-                            </div>
-                        </div>
-                        
-                        <div class="stat-card transactions">
-                            <div class="stat-icon">
-                                <i data-lucide="activity"></i>
-                            </div>
-                            <div class="stat-content">
-                                <h3>Transactions</h3>
-                                <p class="stat-value">0</p>
-                                <span class="stat-change positive">+12</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Charts Section -->
-                    <div class="charts-section">
-                        <div class="chart-container large">
-                            <div class="chart-header">
-                                <h3>Spending Trends</h3>
-                            </div>
-                            <canvas id="spendingChart"></canvas>
-                        </div>
-                        
-                        <div class="chart-container">
-                            <div class="chart-header">
-                                <h3>Category Breakdown</h3>
-                            </div>
-                            <canvas id="categoryChart"></canvas>
-                        </div>
-                    </div>
-
-                    <!-- Recent Transactions -->
-                    <div class="recent-transactions">
-                        <div class="section-header">
-                            <h3>Recent Transactions</h3>
-                        </div>
-                        <div class="transaction-list" id="recentTransactions">
-                            <!-- Populated by JS -->
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Transactions Page -->
-            <section class="page" id="transactions">
-                <div class="transactions-container">
-                    <div class="transactions-header">
-                        <h2>All Transactions</h2>
-                        <div class="filter-controls">
-                            <select class="category-filter">
-                                <option value="">All Categories</option>
-                                <option value="Food & Dining">Food & Dining</option>
-                                <option value="Shopping">Shopping</option>
-                                <option value="Transport">Transport</option>
-                                <option value="Utilities">Utilities</option>
-                            </select>
-                            <input type="date" class="date-filter" id="fromDateFilter">
-                            <input type="date" class="date-filter" id="toDateFilter">
-                            <button class="btn-primary">Apply Filters</button>
-                        </div>
-                    </div>
-                    <div class="transactions-table">
-                        <table id="transactionsTable">
-                            <thead>
-                                <tr>
-                                    <th>Date</th>
-                                    <th>Description</th>
-                                    <th>Category</th>
-                                    <th>Type</th>
-                                    <th>Amount</th>
-                                </tr>
-                            </thead>
-                            <tbody id="transactionsBody">
-                                <!-- Populated by JS -->
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </section>
-
-            <!-- AI Insights Page -->
-            <section class="page" id="insights">
-                <div class="insights-container">
-                    <div class="insights-header">
-                        <h2>AI-Powered Financial Insights</h2>
-                        <div class="ai-avatar">
-                            <i data-lucide="brain"></i>
-                        </div>
-                    </div>
-                    
-                    <div class="insights-grid">
-                        <div class="insight-card spending-pattern">
-                            <div class="insight-icon">
-                                <i data-lucide="pie-chart"></i>
-                            </div>
-                            <h3>Spending Pattern Analysis</h3>
-                            <p id="spendingInsight">Analyzing your spending patterns...</p>
-                            <div class="insight-action">
-                                <button class="btn-secondary">View Details</button>
-                            </div>
-                        </div>
-                        
-                        <div class="insight-card budget-recommendation">
-                            <div class="insight-icon">
-                                <i data-lucide="target"></i>
-                            </div>
-                            <h3>Budget Recommendations</h3>
-                            <p id="budgetInsight">Generating personalized budget suggestions...</p>
-                            <div class="insight-action">
-                                <button class="btn-secondary">Set Budget</button>
-                            </div>
-                        </div>
-                        
-                        <div class="insight-card savings-opportunity">
-                            <div class="insight-icon">
-                                <i data-lucide="piggy-bank"></i>
-                            </div>
-                            <h3>Savings Opportunities</h3>
-                            <p id="savingsInsight">Identifying potential savings areas...</p>
-                            <div class="insight-action">
-                                <button class="btn-secondary">Learn More</button>
-                            </div>
-                        </div>
-                        
-                        <div class="insight-card financial-health">
-                            <div class="insight-icon">
-                                <i data-lucide="heart"></i>
-                            </div>
-                            <h3>Financial Health Score</h3>
-                            <div class="health-score">
-                                <div class="score-circle">
-                                    <div class="score-fill"></div>
-                                    <span class="score-text">--</span>
-                                </div>
-                            </div>
-                            <p id="healthInsight">Calculating your financial health...</p>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Analytics Page -->
-            <section class="page" id="analytics">
-                <div class="analytics-container">
-                    <h2>Advanced Analytics</h2>
-                    <div class="analytics-grid">
-                        <div class="chart-container">
-                            <h3>Monthly Comparison</h3>
-                            <canvas id="monthlyChart"></canvas>
-                        </div>
-                        <div class="chart-container">
-                            <h3>Transaction Volume</h3>
-                            <canvas id="volumeChart"></canvas>
-                        </div>
-                    </div>
-                </div>
-            </section>
         </main>
+
+        <!-- User Details Modal -->
+        <div class="modal" id="profileModal">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>User details</h3>
+                    <button class="close-btn" onclick="closeProfileDetails()">&times;</button>
+                </div>
+                <div class="modal-body" id="profileModalBody">
+                    <div class="auth-loading">
+                        <i data-lucide="loader"></i>
+                        <span>Loading account details...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Category reassignment modal -->
+        <div class="modal" id="categoryModal">
+            <div class="modal-content narrow">
+                <div class="modal-header">
+                    <h3>Change category</h3>
+                    <button class="close-btn" onclick="closeCategoryModal()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="modal-intro" id="categoryModalTarget"></p>
+                    <div class="form-group">
+                        <label for="categoryModalMatch">Apply to descriptions containing</label>
+                        <input type="text" id="categoryModalMatch" class="text-input">
+                    </div>
+                    <div class="form-group">
+                        <label for="categoryModalSelect">New category</label>
+                        <select id="categoryModalSelect" class="category-filter full"></select>
+                    </div>
+                    <div class="modal-note">
+                        <i data-lucide="shield-check"></i>
+                        <span>Applies to matching transactions you already have, and to future statements.</span>
+                    </div>
+                    <div class="panel-actions right">
+                        <button class="btn-ghost" onclick="closeCategoryModal()">Cancel</button>
+                        <button class="btn-primary btn-compact" onclick="saveCategoryRule()">Save rule</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Category overrides the user has saved -->
+        <div class="modal" id="rulesModal">
+            <div class="modal-content narrow">
+                <div class="modal-header">
+                    <h3>My category rules</h3>
+                    <button class="close-btn" onclick="closeRulesModal()">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="modal-intro">Overrides you saved from the transaction list. Removing one
+                        lets the built-in categorization decide again.</p>
+                    <div id="rulesList" class="rules-list"></div>
+                    <div class="panel-actions right">
+                        <button class="btn-ghost" onclick="closeRulesModal()">Close</button>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <!-- Google Cloud Setup Help Modal -->
         <div class="modal" id="helpModal">
@@ -418,7 +781,7 @@
                             <div class="step-number">3</div>
                             <div class="step-content">
                                 <h4>Configure the consent screen</h4>
-                                <p>OAuth consent screen → External → add your own Gmail as a <strong>Test user</strong> → add the scope <code>gmail.readonly</code></p>
+                                <p>OAuth consent screen → External → add your own Gmail as a <strong>Test user</strong> → add the scopes <code>gmail.readonly</code>, <code>userinfo.email</code>, <code>userinfo.profile</code> and <code>openid</code></p>
                             </div>
                         </div>
                         <div class="help-step">

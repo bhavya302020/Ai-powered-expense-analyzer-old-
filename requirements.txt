@@ -7,3 +7,6 @@ seaborn
 pycryptodome
 google-auth-oauthlib
 google-api-python-client
+PyMySQL
+cryptography
+requests

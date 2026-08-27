@@ -1,7 +1,12 @@
 # OAuth credentials and tokens - NEVER commit these
 client_secret.json
 token.json
+token.json.imported
 .env
+
+# Encryption key for secrets at rest (PDF password, OAuth tokens).
+# Losing this makes stored secrets unrecoverable; committing it makes them public.
+.dbkey
 
 # Python
 __pycache__/
@@ -11,6 +16,8 @@ venv/
 
 # Uploaded and generated statement files
 uploads/
+statements/
+static/avatars/
 SBI_Statement_*.pdf
 decrypted*.pdf
 combined_sbi_transactions_*.json
